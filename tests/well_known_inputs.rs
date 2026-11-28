@@ -77,6 +77,14 @@ pub const WELL_KNOWN_INPUTS: &[Example] = &[
         detectors: &[],
     },
     Example {
+        input: "https://example.com/a?token=private",
+        detectors: &["http_url"],
+    },
+    Example {
+        input: "https:///path",
+        detectors: &[],
+    },
+    Example {
         input: "192.0.2.1",
         detectors: &["ip_address"],
     },
