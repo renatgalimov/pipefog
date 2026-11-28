@@ -400,6 +400,18 @@ fn obfuscate_http_url(url: &UriStr) -> String {
     let authority = url
         .authority_components()
         .expect("HTTP URL has an authority");
+    let mut url_component_hasher = Shake256::default();
+    url_component_hasher.update(&shake256_hash(url.as_str().as_bytes(), 32));
+    let push_masked_component = |replacement: &mut String, component: &str| {
+        if component.is_empty() {
+            return;
+        }
+        let mut component_hasher = url_component_hasher.clone();
+        component_hasher.update(component.as_bytes());
+        let mut component_digest = [0; 8];
+        XofReader::read(&mut component_hasher.finalize_xof(), &mut component_digest);
+        replacement.push_str(&hex::encode(component_digest));
+    };
     let mut replacement = format!("{}://", url.scheme_str());
     if let Some(userinfo) = authority.userinfo() {
         let (username, password) = userinfo
@@ -407,14 +419,14 @@ fn obfuscate_http_url(url: &UriStr) -> String {
             .map_or((userinfo, None), |(username, password)| {
                 (username, Some(password))
             });
-        push_masked_url_component(&mut replacement, username);
+        push_masked_component(&mut replacement, username);
         if let Some(password) = password {
             replacement.push(':');
-            push_masked_url_component(&mut replacement, password);
+            push_masked_component(&mut replacement, password);
         }
         replacement.push('@');
     }
-    push_masked_url_component(&mut replacement, authority.host());
+    push_masked_component(&mut replacement, authority.host());
     replacement.push_str(".invalid");
     if let Some(port) = authority.port() {
         replacement.push(':');
@@ -424,32 +436,29 @@ fn obfuscate_http_url(url: &UriStr) -> String {
     if let Some(path) = url.path_str().strip_prefix('/') {
         for segment in path.split('/') {
             replacement.push('/');
-            push_masked_url_component(&mut replacement, segment);
+            push_masked_component(&mut replacement, segment);
         }
     }
     if let Some(query) = url.query_str() {
-        for (i, field) in query.split('&').enumerate() {
-            replacement.push(if i == 0 { '?' } else { '&' });
+        replacement.push('?');
+        for (field_index, field) in query.split('&').enumerate() {
+            if field_index != 0 {
+                replacement.push('&');
+            }
             if let Some((name, value)) = field.split_once('=') {
                 replacement.push_str(name);
                 replacement.push('=');
-                push_masked_url_component(&mut replacement, value);
+                push_masked_component(&mut replacement, value);
             } else {
-                push_masked_url_component(&mut replacement, field);
+                push_masked_component(&mut replacement, field);
             }
         }
     }
     if let Some(fragment) = url.fragment_str() {
         replacement.push('#');
-        push_masked_url_component(&mut replacement, fragment);
+        push_masked_component(&mut replacement, fragment);
     }
     replacement
-}
-
-fn push_masked_url_component(replacement: &mut String, component: &str) {
-    if !component.is_empty() {
-        replacement.push_str(&hex::encode(shake256_hash(component.as_bytes(), 8)));
-    }
 }
 
 fn hash_to_prefixed_hex(hash: &[u8], input: &str) -> String {
@@ -836,12 +845,27 @@ mod tests {
         assert_eq!(
             serde_json::from_slice::<Value>(&output).unwrap(),
             json!({"urls": [
-                "HTTPS://f7969ba689b4e608:00d141fc8e724537@5a21cdc674d4c7fe.invalid:443/47e694dbde0df174//0cabb1fa3f158f5b/?token=615d2eb5810af129&token=615d2eb5810af129&empty=&73cfcad49e6ae57e#ef89c823fb921d81",
-                "http://080afa3e2e2a0b8b.invalid/5a599149b683193d?%6eame=ef816a14b8ee3278&&empty=&42f291e9bcfcc484&again=875ffa3b6d97e1fe#",
-                "https://ec650cdb662b1635.invalid:8080/737ef9cc186684e9/875ffa3b6d97e1fe",
-                "https://080afa3e2e2a0b8b.invalid?#",
-                "https://080afa3e2e2a0b8b.invalid"
+                "HTTPS://5816cba2bad10c6e:e036a68042f46435@a8c2d0ab621ec946.invalid:443/ea517deaf510ba1f//11e97479bec4a441/?token=f246e7bebae60068&token=f246e7bebae60068&empty=&480e45eeaefa9bcd#8536e5541402ab39",
+                "http://d4b6aecf6db6b60b.invalid/88e5fe2c480add95?%6eame=fbb31c834fd56a88&&empty=&2715e6249f3db441&again=f604d54f266c8da8#",
+                "https://3a6082129a064879.invalid:8080/d3122765a4ef9b82/5242eb535d9ff897",
+                "https://3e9710c04e5bfd8f.invalid?#",
+                "https://1181f688e681fbe9.invalid"
             ]}),
+        );
+    }
+
+    #[test]
+    fn test_obfuscate_json__when_urls_share_query_values__should_mask_using_full_url() {
+        let input = br#"["https://example.com/a?token=private","https://example.com/b?token=private","https://example.com/a?token=private"]"#;
+        let output = obfuscate_json_bytes(input).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!([
+                "https://f500f8ad114bbfe0.invalid/170e4e4fe7f4366f?token=f75db284a1a87078",
+                "https://3e3ef2fa1f58a0c6.invalid/bf9681d4777caa0d?token=0ccc90db67722d01",
+                "https://f500f8ad114bbfe0.invalid/170e4e4fe7f4366f?token=f75db284a1a87078"
+            ]),
         );
     }
 
