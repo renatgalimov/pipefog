@@ -37,10 +37,14 @@ jobs:
       - *checkout
       - *install_coverage_tool
       - *generate_coverage
+      - name: Install Codecov CLI
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pipefog-codecov"
+          "$RUNNER_TEMP/pipefog-codecov/bin/python" -m pip install --only-binary=:all: codecov-cli==11.3.2
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v5
-        with:
-          files: lcov.info
-          fail_ci_if_error: true
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        run: |
+          : "${CODECOV_TOKEN:?Configure CODECOV_TOKEN for the main environment}"
+          "$RUNNER_TEMP/pipefog-codecov/bin/codecovcli" --disable-telem upload-process \
+            --git-service github --fail-on-error --disable-search --file lcov.info

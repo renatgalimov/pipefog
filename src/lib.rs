@@ -618,7 +618,7 @@ fn default_mode() -> io::Result<()> {
 }
 
 /// Obfuscates JSON input bytes and returns formatted output bytes.
-/// Invalid JSON fragments are ignored without error.
+/// Stops at the first invalid JSON fragment; later values are dropped without error.
 pub fn obfuscate_json_bytes(input: &[u8]) -> io::Result<Vec<u8>> {
     let stream = Deserializer::from_slice(input).into_iter::<Value>();
     let mut output = Vec::new();
