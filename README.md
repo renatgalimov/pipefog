@@ -52,6 +52,11 @@ key, so identical strings are linkable and different letter casing can yield
 different replacements for the same UUID. Embedded timestamps and sort order
 are not preserved.
 
+Hex literals in JSON strings keep their `0x` or `0X` prefix and digit count.
+Uppercase or lowercase letters keep their case; mixed-case digits become lowercase.
+For numeric-only literals, the prefix determines letter case. Bare hex strings
+still follow the existing classifiers.
+
 ## Development
 
 With Rust's `rustfmt` and `clippy` components installed, enable the Git hook
