@@ -339,7 +339,7 @@ pub(crate) fn obfuscate_datetime(
     drop(original_baseline); // Release write lock early
 
     // Calculate the delta from original baseline
-    let delta = original_datetime - datetime_utc;
+    let delta = datetime_utc - original_datetime;
 
     // Apply delta to NEW_DATE_BASELINE (read-only access)
     let new_datetime_baseline = *NEW_DATE_BASELINE
@@ -1146,18 +1146,25 @@ mod tests {
     }
 
     #[test]
-    fn test_obfuscate_datetime_when_z_format_should_preserve_delta() {
+    fn test_obfuscate_json__when_timestamps_straddle_baseline__should_preserve_chronology() {
         let _guard = DATE_TEST_GUARD.lock().unwrap();
         reset_date_baselines();
 
-        let (first_datetime, first_format) = to_datetime("2022-05-16T22:39:20Z").unwrap();
-        let (second_datetime, second_format) = to_datetime("2022-05-15T22:39:20Z").unwrap();
+        let input = br#"[
+            "2025-01-01T00:00:00Z",
+            "2025-01-01 19:00:00-05:00",
+            "2024-12-31T00:00:00.000Z"
+        ]"#;
+        let output = obfuscate_json_bytes(input).unwrap();
 
-        let obfuscated_first = obfuscate_datetime(first_datetime, first_format);
-        let obfuscated_second = obfuscate_datetime(second_datetime, second_format);
-
-        assert_eq!(obfuscated_first, "2000-01-01T00:00:00Z");
-        assert_eq!(obfuscated_second, "2000-01-02T00:00:00Z");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!([
+                "2000-01-01T00:00:00Z",
+                "2000-01-01 19:00:00-05:00",
+                "1999-12-31T00:00:00.000Z"
+            ]),
+        );
     }
 
     #[test]

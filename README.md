@@ -39,8 +39,9 @@ cat secrets.json | jq . | pipefog | jq .
 - `YYYY-MM-DDTHH:MM:SS.ssssss±HHMM` (T + offset + microseconds)
 
 A random baseline between 1970-01-01 and the current date is chosen at startup. The first
-encountered datetime sets an original baseline. Every subsequent datetime is shifted relative to
-these baselines so the output remains a valid datetime while preserving relative differences.
+encountered datetime sets an original baseline. Pipefog shifts later values by
+adding their signed difference from that baseline to the replacement baseline.
+The shift preserves chronological order, timestamp format, and timezone offsets.
 
 In JSON string values, Pipefog rewrites hyphenated UUIDs to lowercase UUIDs while
 preserving their version and variant bits. For example,
