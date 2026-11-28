@@ -50,6 +50,16 @@ key, so identical strings are linkable and different letter casing can yield
 different replacements for the same UUID. Embedded timestamps and sort order
 are not preserved.
 
+## Development
+
+With Rust's `rustfmt` and `clippy` components installed, enable the Git hook
+using pre-commit 4.5.1 in your Python environment:
+
+```bash
+pre-commit install
+pre-commit run --all-files
+```
+
 ## Performance
 
 <!-- perf-begin -->

@@ -157,8 +157,8 @@ pub(crate) fn rough_english_syllables(word: &str) -> Vec<String> {
 
 fn random_date_between_1970_and_now() -> DateTime<Utc> {
     let end = Utc::now().timestamp();
-    let mut rng = rand::thread_rng();
-    let secs = rng.gen_range(0..=end);
+    let mut random_generator = rand::rng();
+    let secs = random_generator.random_range(0..=end);
     Utc.timestamp_opt(secs, 0).single().unwrap()
 }
 
@@ -191,7 +191,7 @@ pub(crate) fn to_datetime(input: &str) -> Option<(DateTime<FixedOffset>, &'stati
     if input.contains('.') {
         if let Ok(parsed_datetime) = DateTime::parse_from_str(input, "%Y-%m-%d %H:%M:%S%.f%z") {
             let has_colon_offset = input
-                .rfind(|c| c == '+' || c == '-')
+                .rfind(['+', '-'])
                 .map(|pos| input[pos..].contains(':'))
                 .unwrap_or(false);
             let output_format = if has_colon_offset {
@@ -213,7 +213,7 @@ pub(crate) fn to_datetime(input: &str) -> Option<(DateTime<FixedOffset>, &'stati
     // Try space + offset format: "2025-10-02 17:41:16+00:00"
     if let Ok(parsed_datetime) = DateTime::parse_from_str(input, "%Y-%m-%d %H:%M:%S%z") {
         let has_colon_offset = input
-            .rfind(|c| c == '+' || c == '-')
+            .rfind(['+', '-'])
             .map(|pos| input[pos..].contains(':'))
             .unwrap_or(false);
         let output_format = if has_colon_offset {
@@ -263,9 +263,8 @@ pub(crate) fn to_datetime(input: &str) -> Option<(DateTime<FixedOffset>, &'stati
 
     // Try T + offset format with fractional seconds: "2026-01-25T14:30:00.123456-0500"
     if input.contains('T') && input.contains('.') && !input.ends_with('Z') {
-        if let Some(offset_pos) = input.rfind(|c| c == '+' || c == '-') {
-            if let Ok(parsed_datetime) = DateTime::parse_from_str(input, "%Y-%m-%dT%H:%M:%S%.f%z")
-            {
+        if let Some(offset_pos) = input.rfind(['+', '-']) {
+            if let Ok(parsed_datetime) = DateTime::parse_from_str(input, "%Y-%m-%dT%H:%M:%S%.f%z") {
                 if let Some(dot_pos) = input.rfind('.') {
                     let decimal_part = &input[dot_pos + 1..offset_pos];
                     let precision = decimal_part.len();
@@ -624,12 +623,10 @@ pub fn obfuscate_json_bytes(input: &[u8]) -> io::Result<Vec<u8>> {
     let stream = Deserializer::from_slice(input).into_iter::<Value>();
     let mut output = Vec::new();
 
-    for value in stream {
-        if let Ok(mut val) = value {
-            hash_strings(&mut val);
-            serde_json::to_writer_pretty(&mut output, &val)?;
-            output.write_all(b"\n")?;
-        }
+    for mut json_value in stream.flatten() {
+        hash_strings(&mut json_value);
+        serde_json::to_writer_pretty(&mut output, &json_value)?;
+        output.write_all(b"\n")?;
     }
 
     Ok(output)
@@ -1199,5 +1196,4 @@ mod tests {
 
         assert_eq!(obfuscated, "2000-01-01T00:00:00.000Z");
     }
-
 }

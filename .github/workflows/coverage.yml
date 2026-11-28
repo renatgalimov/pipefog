@@ -6,25 +6,37 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   coverage:
-    if: github.actor != 'dependabot[bot]'
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - &checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - &install_coverage_tool
+        name: Install coverage tool
+        run: |
+          rustup component add llvm-tools-preview
+          cargo install cargo-llvm-cov --version 0.9.1 --locked
+      - &generate_coverage
+        name: Generate coverage report
+        run: |
+          cargo llvm-cov --locked --all-features --lcov --output-path lcov.info
+          test -s lcov.info
+
+  publish-coverage:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: main
     steps:
-      - uses: actions/checkout@v6
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: llvm-tools-preview
-
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
-
-      - name: Generate coverage report
-        run: cargo llvm-cov --all-features --lcov --output-path lcov.info
-
+      - *checkout
+      - *install_coverage_tool
+      - *generate_coverage
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v5
         with:
