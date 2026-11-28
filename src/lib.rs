@@ -10,6 +10,9 @@ use sha3::{
 };
 use std::collections::HashMap;
 
+mod classifiers;
+use classifiers::is_uuid;
+
 /// Computes a SHAKE256 hash of the input and returns the requested number of bytes.
 pub(crate) fn shake256_hash(input: &[u8], output_len: usize) -> Vec<u8> {
     let mut hasher = Shake256::default();
@@ -387,6 +390,8 @@ fn hash_strings(value: &mut Value) {
                 *string_value = hash_to_base32_uppercase(&hash, input_len);
             } else if is_base32_lowercase(string_value) {
                 *string_value = hash_to_base32_lowercase(&hash, input_len);
+            } else if is_uuid(string_value) {
+                *string_value = hash_to_uuid(&hash, string_value);
             } else {
                 *string_value = hex::encode(&hash[..input_len / 2]);
             }
@@ -403,6 +408,38 @@ fn hash_strings(value: &mut Value) {
         }
         _ => {}
     }
+}
+
+fn hash_to_uuid(hash: &[u8], input: &str) -> String {
+    if input == "00000000-0000-0000-0000-000000000000" {
+        return input.to_owned();
+    }
+    if input.eq_ignore_ascii_case("ffffffff-ffff-ffff-ffff-ffffffffffff") {
+        return input.to_owned();
+    }
+
+    let original_version_byte = u8::from_str_radix(&input[14..16], 16).unwrap();
+    let original_variant_byte = u8::from_str_radix(&input[19..21], 16).unwrap();
+    let variant_mask = match original_variant_byte {
+        0x00..=0x7f => 0x80,
+        0x80..=0xbf => 0xc0,
+        _ => 0xe0,
+    };
+
+    let mut uuid_bytes = [0; 16];
+    uuid_bytes.copy_from_slice(&hash[..16]);
+    uuid_bytes[6] = (uuid_bytes[6] & 0x0f) | (original_version_byte & 0xf0);
+    uuid_bytes[8] = (uuid_bytes[8] & !variant_mask) | (original_variant_byte & variant_mask);
+
+    let encoded = hex::encode(uuid_bytes);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &encoded[..8],
+        &encoded[8..12],
+        &encoded[12..16],
+        &encoded[16..20],
+        &encoded[20..],
+    )
 }
 
 pub(crate) fn hash_to_syllables(hash: &[u8], len: usize) -> String {
@@ -643,6 +680,7 @@ pub fn run() -> io::Result<()> {
 mod cucumber_tests;
 
 #[cfg(test)]
+#[allow(non_snake_case, reason = "BDD test names use double underscores")]
 mod tests {
     use super::*;
     use chrono::{TimeZone, Utc};
@@ -730,6 +768,71 @@ mod tests {
             ("world".to_string(), 1),
         ];
         assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn test_obfuscate_json__when_values_are_hyphenated_uuids__should_preserve_uuid_fields() {
+        let input = br#"{
+            "ids": [
+                "550e8400-e29b-41d4-a716-446655440000",
+                "018F0E43-1523-7D9C-B5a7-ba915572c907",
+                "550e8400-e29b-41d4-d716-446655440000",
+                "550e8400-e29b-41d4-2716-446655440000",
+                "550e8400-e29b-41d4-f716-446655440000",
+                "550e8400-e29b-41d4-a716-446655440000"
+            ]
+        }"#;
+        let output = obfuscate_json_bytes(input).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!({"ids": [
+                "7533fbe7-b000-49ec-9b91-e2cc069136d4",
+                "44ed3fa7-3c2b-7aa3-b74e-9b3642040481",
+                "0df8ae18-5734-4c6a-c794-73242f4ef057",
+                "74e635fe-6849-4c48-2101-4207c1d5f7c5",
+                "51c84a81-7c1d-4c5e-f9b5-df36de7c61bd",
+                "7533fbe7-b000-49ec-9b91-e2cc069136d4"
+            ]}),
+        );
+    }
+
+    #[test]
+    fn test_obfuscate_json__when_uuids_are_nil_or_max__should_preserve_sentinels() {
+        let input =
+            br#"["00000000-0000-0000-0000-000000000000","FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF"]"#;
+        let output = obfuscate_json_bytes(input).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!([
+                "00000000-0000-0000-0000-000000000000",
+                "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF"
+            ]),
+        );
+    }
+
+    #[test]
+    fn test_obfuscate_json__when_uuid_syntax_is_invalid__should_keep_hex_fallback() {
+        let input = br#"[
+            "550e8400-e29b-41d4-a716-44665544000g",
+            "550e8400e29b-41d4-a716-446655440000",
+            "550e8400-e29b-41d4-a716-446655440000\n",
+            "550e8400-e29b-4\u00e94-a716-446655440000",
+            "not-a-uuid"
+        ]"#;
+        let output = obfuscate_json_bytes(input).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!([
+                "f792e85502729aa98eea8196d07585a75396",
+                "e09b1ec4d3e90ea4040dcd032ac20cae4e",
+                "cfa7db10946d4f6ce99a59a3b1054761c380",
+                "212125c4c688374945d2843e73a94496d368",
+                "7addc31b3b"
+            ]),
+        );
     }
 
     #[test]
@@ -929,6 +1032,9 @@ mod tests {
             if is_base32_uppercase(example.input) {
                 detected.insert("base32_uppercase");
             }
+            if is_uuid(example.input) {
+                detected.insert("uuid");
+            }
             let expected: BTreeSet<&str> = example.detectors.iter().copied().collect();
             assert_eq!(detected, expected, "mismatch for input: {}", example.input);
         }
@@ -968,6 +1074,7 @@ mod tests {
                     }
                     "base32_lowercase" => hash_to_base32_lowercase(&hash, input_len),
                     "base32_uppercase" => hash_to_base32_uppercase(&hash, input_len),
+                    "uuid" => hash_to_uuid(&hash, example.input),
                     _ => continue,
                 };
                 let valid = match name {
@@ -978,6 +1085,7 @@ mod tests {
                     "datetime" => to_datetime(&obfuscated).is_some(),
                     "base32_lowercase" => is_base32_lowercase(&obfuscated),
                     "base32_uppercase" => is_base32_uppercase(&obfuscated),
+                    "uuid" => is_uuid(&obfuscated),
                     _ => false,
                 };
                 assert!(valid, "{} obfuscation failed for {}", name, example.input);

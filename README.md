@@ -23,7 +23,7 @@ cat secrets.json | jq . | pipefog | jq .
 
 ## ✨ Features
 
-- 🔐 Deterministic obfuscation – ID fields, usernames, and keys are hashed in a consistent format.
+- 🔐 Deterministic obfuscation – Repeated JSON string values other than datetimes receive the same replacement. JSON object keys are not rewritten.
 - 🏷️ Shape-preserving – Keeps field order, numeric values, and categories untouched.
 - 📏 Length-preserving – Output matches input length by default, at the cost of reduced entropy.
 - 🧩 Supports JSON and YAML – Auto-detects format or allow override with --format.
@@ -41,6 +41,14 @@ cat secrets.json | jq . | pipefog | jq .
 A random baseline between 1970-01-01 and the current date is chosen at startup. The first
 encountered datetime sets an original baseline. Every subsequent datetime is shifted relative to
 these baselines so the output remains a valid datetime while preserving relative differences.
+
+In JSON string values, Pipefog rewrites hyphenated UUIDs to lowercase UUIDs while
+preserving their version and variant bits. For example,
+`550e8400-e29b-41d4-a716-446655440000` becomes `7533fbe7-b000-49ec-9b91-e2cc069136d4`.
+Nil and Max UUIDs are left unchanged. Pipefog hashes the original text without a
+key, so identical strings are linkable and different letter casing can yield
+different replacements for the same UUID. Embedded timestamps and sort order
+are not preserved.
 
 ## Performance
 
