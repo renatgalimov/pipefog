@@ -57,6 +57,13 @@ Uppercase or lowercase letters keep their case; mixed-case digits become lowerca
 For numeric-only literals, the prefix determines letter case. Bare hex strings
 still follow the existing classifiers.
 
+Standalone ASCII HTTP and HTTPS URLs keep the scheme, port, slash separators,
+and names in `&`-separated `name=value` query fields. Pipefog masks the host
+under `.invalid` and hashes credentials, nonempty path segments, query values,
+bare query fields, and the fragment separately. Repeated component text gets
+the same replacement. Query names are kept verbatim, so do not share URLs
+with secrets in those names. Unrecognized URLs use the existing fallback.
+
 ## Development
 
 With Rust's `rustfmt` and `clippy` components installed, enable the Git hook

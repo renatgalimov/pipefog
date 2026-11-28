@@ -11,7 +11,8 @@ use sha3::{
 use std::collections::HashMap;
 
 mod classifiers;
-use classifiers::{is_prefixed_hex, is_uuid};
+use classifiers::{is_prefixed_hex, is_uuid, parse_http_url};
+use iri_string::types::UriStr;
 
 /// Computes a SHAKE256 hash of the input and returns the requested number of bytes.
 pub(crate) fn shake256_hash(input: &[u8], output_len: usize) -> Vec<u8> {
@@ -339,6 +340,10 @@ lazy_static! {
 fn hash_strings(value: &mut Value) {
     match value {
         Value::String(string_value) => {
+            if let Some(url) = parse_http_url(string_value) {
+                *string_value = obfuscate_http_url(url);
+                return;
+            }
             let input_len = string_value.len();
             let hash = shake256_hash(string_value.as_bytes(), input_len.max(32));
             if is_email(string_value) {
@@ -388,6 +393,62 @@ fn hash_strings(value: &mut Value) {
             }
         }
         _ => {}
+    }
+}
+
+fn obfuscate_http_url(url: &UriStr) -> String {
+    let authority = url
+        .authority_components()
+        .expect("HTTP URL has an authority");
+    let mut replacement = format!("{}://", url.scheme_str());
+    if let Some(userinfo) = authority.userinfo() {
+        let (username, password) = userinfo
+            .split_once(':')
+            .map_or((userinfo, None), |(username, password)| {
+                (username, Some(password))
+            });
+        push_masked_url_component(&mut replacement, username);
+        if let Some(password) = password {
+            replacement.push(':');
+            push_masked_url_component(&mut replacement, password);
+        }
+        replacement.push('@');
+    }
+    push_masked_url_component(&mut replacement, authority.host());
+    replacement.push_str(".invalid");
+    if let Some(port) = authority.port() {
+        replacement.push(':');
+        replacement.push_str(port);
+    }
+
+    if let Some(path) = url.path_str().strip_prefix('/') {
+        for segment in path.split('/') {
+            replacement.push('/');
+            push_masked_url_component(&mut replacement, segment);
+        }
+    }
+    if let Some(query) = url.query_str() {
+        for (i, field) in query.split('&').enumerate() {
+            replacement.push(if i == 0 { '?' } else { '&' });
+            if let Some((name, value)) = field.split_once('=') {
+                replacement.push_str(name);
+                replacement.push('=');
+                push_masked_url_component(&mut replacement, value);
+            } else {
+                push_masked_url_component(&mut replacement, field);
+            }
+        }
+    }
+    if let Some(fragment) = url.fragment_str() {
+        replacement.push('#');
+        push_masked_url_component(&mut replacement, fragment);
+    }
+    replacement
+}
+
+fn push_masked_url_component(replacement: &mut String, component: &str) {
+    if !component.is_empty() {
+        replacement.push_str(&hex::encode(shake256_hash(component.as_bytes(), 8)));
     }
 }
 
@@ -762,6 +823,54 @@ mod tests {
     }
 
     #[test]
+    fn test_obfuscate_json__when_values_are_http_urls__should_preserve_request_structure() {
+        let input = br#"{"urls":[
+            "HTTPS://alice:s%40cret@api.example.com:443/team//north%2Fsouth/?token=private&token=private&empty=&keyless-token#hidden",
+            "http://example.com/a%2Fb?%6eame=drop=drop&&empty=&flag&again=drop#",
+            "https://[2001:db8::1]:8080/%2e%2e/drop",
+            "https://example.com?#",
+            "https://example.com"
+        ]}"#;
+        let output = obfuscate_json_bytes(input).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!({"urls": [
+                "HTTPS://f7969ba689b4e608:00d141fc8e724537@5a21cdc674d4c7fe.invalid:443/47e694dbde0df174//0cabb1fa3f158f5b/?token=615d2eb5810af129&token=615d2eb5810af129&empty=&73cfcad49e6ae57e#ef89c823fb921d81",
+                "http://080afa3e2e2a0b8b.invalid/5a599149b683193d?%6eame=ef816a14b8ee3278&&empty=&42f291e9bcfcc484&again=875ffa3b6d97e1fe#",
+                "https://ec650cdb662b1635.invalid:8080/737ef9cc186684e9/875ffa3b6d97e1fe",
+                "https://080afa3e2e2a0b8b.invalid?#",
+                "https://080afa3e2e2a0b8b.invalid"
+            ]}),
+        );
+    }
+
+    #[test]
+    fn test_obfuscate_json__when_url_like_values_are_unsupported__should_keep_fallback() {
+        let input = br#"[
+            "https:///path", "https://example.com:99999/a", "https://example.com/%zz",
+            "https://[wrong]/", "https://example.com/has space", "//example.com/a",
+            "https://example.com/a\\b", "ftp://example.com/a", "https://user@@example.com/a"
+        ]"#;
+        let output = obfuscate_json_bytes(input).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!([
+                "415020adc225",
+                "c8524f508d43304a48caa2af71",
+                "062d767b4e9b97f0328bd7",
+                "f5e86ceadbfab95e",
+                "bdb0a32e71a5e3e544ae2f38a243",
+                "b90412d3f777d4",
+                "78a4cdb79b01b04d46eba6",
+                "9f0d05a9f31a6dd3bb",
+                "e7c7a413a81c733d02f6ea6991"
+            ]),
+        );
+    }
+
+    #[test]
     fn test_obfuscate_json__when_values_are_prefixed_hex__should_preserve_prefix_width_and_case() {
         let input = br#"["0x00ab","0X00AB","0xABC","0xDeAd","0x0","0X0","0x00ab"]"#;
         let output = obfuscate_json_bytes(input).unwrap();
@@ -1051,6 +1160,9 @@ mod tests {
             if is_prefixed_hex(example.input) {
                 detected.insert("prefixed_hex");
             }
+            if classifiers::is_http_url(example.input) {
+                detected.insert("http_url");
+            }
             let expected: BTreeSet<&str> = example.detectors.iter().copied().collect();
             assert_eq!(detected, expected, "mismatch for input: {}", example.input);
         }
@@ -1092,6 +1204,7 @@ mod tests {
                     "base32_uppercase" => hash_to_base32_uppercase(&hash, input_len),
                     "uuid" => hash_to_uuid(&hash, example.input),
                     "prefixed_hex" => hash_to_prefixed_hex(&hash, example.input),
+                    "http_url" => obfuscate_http_url(parse_http_url(example.input).unwrap()),
                     _ => continue,
                 };
                 let valid = match name {
@@ -1104,6 +1217,7 @@ mod tests {
                     "base32_uppercase" => is_base32_uppercase(&obfuscated),
                     "uuid" => is_uuid(&obfuscated),
                     "prefixed_hex" => is_prefixed_hex(&obfuscated),
+                    "http_url" => classifiers::is_http_url(&obfuscated),
                     _ => false,
                 };
                 assert!(valid, "{} obfuscation failed for {}", name, example.input);
