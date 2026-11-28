@@ -12,9 +12,32 @@ pub(crate) fn is_ip_address(input: &str) -> bool {
     parse_ip_address(input).is_some()
 }
 
+pub(crate) const MAX_DNS_NAME_LENGTH: usize = 253;
+
 lazy_static! {
     static ref UUID_RE: Regex =
         Regex::new(r"\A[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z").unwrap();
+}
+
+pub(crate) fn is_fqdn(input: &str) -> bool {
+    let domain = input.strip_suffix('.').unwrap_or(input);
+    if domain.len() > MAX_DNS_NAME_LENGTH {
+        return false;
+    }
+    let Some((hostname, suffix)) = domain.rsplit_once('.') else {
+        return false;
+    };
+    if !(2..=63).contains(&suffix.len()) || !suffix.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+        return false;
+    }
+    hostname.split('.').all(|label| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    })
 }
 
 pub(crate) fn parse_http_url(input: &str) -> Option<&UriStr> {

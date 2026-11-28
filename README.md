@@ -71,6 +71,12 @@ do not use masked addresses as unique identifiers or real destinations. URL
 hosts, addresses with ports or zone IDs, and subnet notation are not matched
 as standalone addresses.
 
+Standalone dotted ASCII hostnames with an alphabetic suffix of at least two
+letters are masked under `.invalid`. Pipefog keeps the number and lengths of
+labels before the suffix and preserves a trailing root dot. If the new suffix
+would make the name too long, it uses one masked label under `.invalid` instead.
+This is a shape check, not a DNS lookup: a dotted filename can match too.
+
 ## Development
 
 With Rust's `rustfmt` and `clippy` components installed, enable the Git hook
