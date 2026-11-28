@@ -11,7 +11,8 @@ use sha3::{
 use std::collections::HashMap;
 
 mod classifiers;
-use classifiers::{is_prefixed_hex, is_uuid};
+use classifiers::{is_prefixed_hex, is_uuid, parse_ip_address};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// Computes a SHAKE256 hash of the input and returns the requested number of bytes.
 pub(crate) fn shake256_hash(input: &[u8], output_len: usize) -> Vec<u8> {
@@ -373,6 +374,8 @@ fn hash_strings(value: &mut Value) {
                 *string_value = hash_to_uuid(&hash, string_value);
             } else if is_prefixed_hex(string_value) {
                 *string_value = hash_to_prefixed_hex(&hash, string_value);
+            } else if let Some(address) = parse_ip_address(string_value) {
+                *string_value = hash_to_ip_address(&hash, address);
             } else {
                 *string_value = hex::encode(&hash[..input_len / 2]);
             }
@@ -388,6 +391,28 @@ fn hash_strings(value: &mut Value) {
             }
         }
         _ => {}
+    }
+}
+
+fn hash_to_ip_address(hash: &[u8], address: IpAddr) -> String {
+    match address {
+        IpAddr::V4(_) => {
+            const DOCUMENTATION_PREFIXES: [[u8; 3]; 3] =
+                [[192, 0, 2], [198, 51, 100], [203, 0, 113]];
+            const HOSTS_PER_BLOCK: usize = 254;
+            let host_index = usize::from(u16::from_be_bytes([hash[0], hash[1]]))
+                % (DOCUMENTATION_PREFIXES.len() * HOSTS_PER_BLOCK);
+            let [first_octet, second_octet, third_octet] =
+                DOCUMENTATION_PREFIXES[host_index / HOSTS_PER_BLOCK];
+            let last_octet = (host_index % HOSTS_PER_BLOCK + 1) as u8;
+            Ipv4Addr::new(first_octet, second_octet, third_octet, last_octet).to_string()
+        }
+        IpAddr::V6(_) => {
+            let mut address_octets = [0; 16];
+            address_octets[..4].copy_from_slice(&[0x20, 0x01, 0x0d, 0xb8]);
+            address_octets[4..].copy_from_slice(&hash[..12]);
+            Ipv6Addr::from(address_octets).to_string()
+        }
     }
 }
 
@@ -762,6 +787,47 @@ mod tests {
     }
 
     #[test]
+    fn test_obfuscate_json__when_values_are_ip_addresses__should_preserve_address_family() {
+        let input = br#"{"addresses":["192.0.2.1","2001:db8::1","::ffff:192.0.2.1","0.0.0.0","::","192.0.2.1"]}"#;
+        let output = obfuscate_json_bytes(input).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!({"addresses": [
+                "192.0.2.146",
+                "2001:db8:dfe4:5c80:a11a:ccd2:23a1:dc65",
+                "2001:db8:50d6:b60d:5123:a34b:6249:6d0e",
+                "203.0.113.81",
+                "2001:db8:eef3:4f44:ce9:5869:ac78:185c",
+                "192.0.2.146"
+            ]}),
+        );
+    }
+
+    #[test]
+    fn test_obfuscate_json__when_ip_like_values_are_not_standalone_addresses__should_keep_fallback()
+    {
+        let input = br#"[
+            "256.0.2.1", "192.0.2.1:443", "[2001:db8::1]", "fe80::1%eth0",
+            "192.0.2.0/24", "https://192.0.2.1", "192.00.2.1"
+        ]"#;
+        let output = obfuscate_json_bytes(input).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!([
+                "60affd13",
+                "736637fcec5c",
+                "ec650cdb662b",
+                "f22d780abdca",
+                "2a879500c174",
+                "13019ccb212edf38",
+                "e4da2873c7"
+            ]),
+        );
+    }
+
+    #[test]
     fn test_obfuscate_json__when_values_are_prefixed_hex__should_preserve_prefix_width_and_case() {
         let input = br#"["0x00ab","0X00AB","0xABC","0xDeAd","0x0","0X0","0x00ab"]"#;
         let output = obfuscate_json_bytes(input).unwrap();
@@ -1051,6 +1117,9 @@ mod tests {
             if is_prefixed_hex(example.input) {
                 detected.insert("prefixed_hex");
             }
+            if classifiers::is_ip_address(example.input) {
+                detected.insert("ip_address");
+            }
             let expected: BTreeSet<&str> = example.detectors.iter().copied().collect();
             assert_eq!(detected, expected, "mismatch for input: {}", example.input);
         }
@@ -1092,6 +1161,7 @@ mod tests {
                     "base32_uppercase" => hash_to_base32_uppercase(&hash, input_len),
                     "uuid" => hash_to_uuid(&hash, example.input),
                     "prefixed_hex" => hash_to_prefixed_hex(&hash, example.input),
+                    "ip_address" => hash_to_ip_address(&hash, example.input.parse().unwrap()),
                     _ => continue,
                 };
                 let valid = match name {
@@ -1104,6 +1174,7 @@ mod tests {
                     "base32_uppercase" => is_base32_uppercase(&obfuscated),
                     "uuid" => is_uuid(&obfuscated),
                     "prefixed_hex" => is_prefixed_hex(&obfuscated),
+                    "ip_address" => classifiers::is_ip_address(&obfuscated),
                     _ => false,
                 };
                 assert!(valid, "{} obfuscation failed for {}", name, example.input);

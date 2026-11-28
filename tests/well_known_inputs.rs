@@ -76,4 +76,16 @@ pub const WELL_KNOWN_INPUTS: &[Example] = &[
         input: "0x12q",
         detectors: &[],
     },
+    Example {
+        input: "192.0.2.1",
+        detectors: &["ip_address"],
+    },
+    Example {
+        input: "2001:db8::1",
+        detectors: &["ip_address"],
+    },
+    Example {
+        input: "256.0.2.1",
+        detectors: &[],
+    },
 ];

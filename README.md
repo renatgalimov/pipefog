@@ -57,6 +57,13 @@ Uppercase or lowercase letters keep their case; mixed-case digits become lowerca
 For numeric-only literals, the prefix determines letter case. Bare hex strings
 still follow the existing classifiers.
 
+Standalone IPv4 and IPv6 strings keep their address family. Replacements use
+only documentation ranges: `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`,
+and `2001:db8::/32`. Different inputs can produce the same IPv4 replacement;
+do not use masked addresses as unique identifiers or real destinations. URL
+hosts, addresses with ports or zone IDs, and subnet notation are not matched
+as standalone addresses.
+
 ## Development
 
 With Rust's `rustfmt` and `clippy` components installed, enable the Git hook
