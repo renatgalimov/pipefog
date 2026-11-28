@@ -1,41 +1,26 @@
 name: Lint
 
 on:
-  # Trigger the workflow on push or pull request,
-  # but only for the main branch
   push:
-    branches:
-      - main
-  # Replace pull_request with pull_request_target if you
-  # plan to use this action with forks, see the Limitations section
+    branches: [main]
   pull_request:
-    branches:
-      - main
+    branches: [main]
 
-# Down scope as necessary via https://docs.github.com/en/actions/security-guides/automatic-token-authentication#modifying-the-permissions-for-the-github_token
 permissions:
-  checks: write
-  contents: write
+  contents: read
 
 jobs:
   run-linters:
     name: Run linters
     runs-on: ubuntu-latest
-
     steps:
-      - name: Check out Git repository
-        uses: actions/checkout@v6
-
-      - name: Run Lint Action (Clippy + rustfmt with auto-fix)
-        uses: wearerequired/lint-action@84fb7e55e974d7a828ee45c45485f08d3614c8d9
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          # Turn on global auto-fix + commit
-          auto_fix: false
-
-          # ---- rustfmt ----
-          rustfmt: true
-
-          # ---- clippy ----
-          clippy: true
-          # Make CI fail on any clippy warning (but still attempt auto-fix first)
-          clippy_args: "--all-targets --all-features -- -D warnings"
+          persist-credentials: false
+      - name: Install Rust lint components
+        run: rustup component add rustfmt clippy
+      - name: Run pre-commit
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pipefog-lint"
+          "$RUNNER_TEMP/pipefog-lint/bin/python" -m pip install --only-binary=:all: pre-commit==4.5.1
+          "$RUNNER_TEMP/pipefog-lint/bin/pre-commit" run --all-files
