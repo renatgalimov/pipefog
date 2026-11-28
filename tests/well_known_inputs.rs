@@ -56,4 +56,12 @@ pub const WELL_KNOWN_INPUTS: &[Example] = &[
         input: "MFRGGZDFMZTWQ2LKNNWG23TP",
         detectors: &["base32_uppercase"],
     },
+    Example {
+        input: "550e8400-e29b-41d4-a716-446655440000",
+        detectors: &["uuid"],
+    },
+    Example {
+        input: "550e8400-e29b-41d4-a716-44665544000g",
+        detectors: &[],
+    },
 ];
