@@ -445,10 +445,10 @@ fn obfuscate_http_url(url: &UriStr) -> String {
             if field_index != 0 {
                 replacement.push('&');
             }
-            if let Some((name, value)) = field.split_once('=') {
-                replacement.push_str(name);
+            if let Some((parameter_name, parameter_value)) = field.split_once('=') {
+                push_masked_component(&mut replacement, parameter_name);
                 replacement.push('=');
-                push_masked_component(&mut replacement, value);
+                push_masked_component(&mut replacement, parameter_value);
             } else {
                 push_masked_component(&mut replacement, field);
             }
@@ -845,12 +845,24 @@ mod tests {
         assert_eq!(
             serde_json::from_slice::<Value>(&output).unwrap(),
             json!({"urls": [
-                "HTTPS://5816cba2bad10c6e:e036a68042f46435@a8c2d0ab621ec946.invalid:443/ea517deaf510ba1f//11e97479bec4a441/?token=f246e7bebae60068&token=f246e7bebae60068&empty=&480e45eeaefa9bcd#8536e5541402ab39",
-                "http://d4b6aecf6db6b60b.invalid/88e5fe2c480add95?%6eame=fbb31c834fd56a88&&empty=&2715e6249f3db441&again=f604d54f266c8da8#",
+                "HTTPS://5816cba2bad10c6e:e036a68042f46435@a8c2d0ab621ec946.invalid:443/ea517deaf510ba1f//11e97479bec4a441/?703589dc1701e440=f246e7bebae60068&703589dc1701e440=f246e7bebae60068&a96e2ce916beb9cd=&480e45eeaefa9bcd#8536e5541402ab39",
+                "http://d4b6aecf6db6b60b.invalid/88e5fe2c480add95?155a12b1e935d94c=fbb31c834fd56a88&&7155ab6cffe35c5c=&2715e6249f3db441&f3fccfb7046d3356=f604d54f266c8da8#",
                 "https://3a6082129a064879.invalid:8080/d3122765a4ef9b82/5242eb535d9ff897",
                 "https://3e9710c04e5bfd8f.invalid?#",
                 "https://1181f688e681fbe9.invalid"
             ]}),
+        );
+    }
+
+    #[test]
+    fn test_obfuscate_json__when_query_fields_have_names__should_mask_names_and_values() {
+        let input =
+            br#""https://example.com/?account%2Did=alice&&account%2Did=bob&empty=&=orphan&flag&=""#;
+        let output = obfuscate_json_bytes(input).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!("https://815666310f375e1b.invalid/?c1c53aed8373bfe3=dcc9999840443f5b&&c1c53aed8373bfe3=54934ffecbfd44eb&5a4ae8c5b349979a=&=ae94b44eb5378053&3f598cb719ed552e&="),
         );
     }
 
@@ -862,9 +874,9 @@ mod tests {
         assert_eq!(
             serde_json::from_slice::<Value>(&output).unwrap(),
             json!([
-                "https://f500f8ad114bbfe0.invalid/170e4e4fe7f4366f?token=f75db284a1a87078",
-                "https://3e3ef2fa1f58a0c6.invalid/bf9681d4777caa0d?token=0ccc90db67722d01",
-                "https://f500f8ad114bbfe0.invalid/170e4e4fe7f4366f?token=f75db284a1a87078"
+                "https://f500f8ad114bbfe0.invalid/170e4e4fe7f4366f?9eb76cb7cf68f67a=f75db284a1a87078",
+                "https://3e3ef2fa1f58a0c6.invalid/bf9681d4777caa0d?76dc739f1058760a=0ccc90db67722d01",
+                "https://f500f8ad114bbfe0.invalid/170e4e4fe7f4366f?9eb76cb7cf68f67a=f75db284a1a87078"
             ]),
         );
     }
