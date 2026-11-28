@@ -64,4 +64,16 @@ pub const WELL_KNOWN_INPUTS: &[Example] = &[
         input: "550e8400-e29b-41d4-a716-44665544000g",
         detectors: &[],
     },
+    Example {
+        input: "0x00ab",
+        detectors: &["prefixed_hex"],
+    },
+    Example {
+        input: "0X00AB",
+        detectors: &["prefixed_hex"],
+    },
+    Example {
+        input: "0x12q",
+        detectors: &[],
+    },
 ];

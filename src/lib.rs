@@ -11,7 +11,7 @@ use sha3::{
 use std::collections::HashMap;
 
 mod classifiers;
-use classifiers::is_uuid;
+use classifiers::{is_prefixed_hex, is_uuid};
 
 /// Computes a SHAKE256 hash of the input and returns the requested number of bytes.
 pub(crate) fn shake256_hash(input: &[u8], output_len: usize) -> Vec<u8> {
@@ -391,6 +391,8 @@ fn hash_strings(value: &mut Value) {
                 *string_value = hash_to_base32_lowercase(&hash, input_len);
             } else if is_uuid(string_value) {
                 *string_value = hash_to_uuid(&hash, string_value);
+            } else if is_prefixed_hex(string_value) {
+                *string_value = hash_to_prefixed_hex(&hash, string_value);
             } else {
                 *string_value = hex::encode(&hash[..input_len / 2]);
             }
@@ -407,6 +409,18 @@ fn hash_strings(value: &mut Value) {
         }
         _ => {}
     }
+}
+
+fn hash_to_prefixed_hex(hash: &[u8], input: &str) -> String {
+    let (prefix, digits) = input.split_at(2);
+    let mut obfuscated_digits = hex::encode(&hash[..digits.len().div_ceil(2)]);
+    obfuscated_digits.truncate(digits.len());
+    let has_lowercase = digits.bytes().any(|digit| digit.is_ascii_lowercase());
+    let has_uppercase = digits.bytes().any(|digit| digit.is_ascii_uppercase());
+    if !has_lowercase && (has_uppercase || prefix == "0X") {
+        obfuscated_digits.make_ascii_uppercase();
+    }
+    format!("{prefix}{obfuscated_digits}")
 }
 
 fn hash_to_uuid(hash: &[u8], input: &str) -> String {
@@ -768,6 +782,28 @@ mod tests {
     }
 
     #[test]
+    fn test_obfuscate_json__when_values_are_prefixed_hex__should_preserve_prefix_width_and_case() {
+        let input = br#"["0x00ab","0X00AB","0xABC","0xDeAd","0x0","0X0","0x00ab"]"#;
+        let output = obfuscate_json_bytes(input).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!(["0xfe62", "0X1693", "0x07D", "0x970c", "0x1", "0XE", "0xfe62"]),
+        );
+    }
+
+    #[test]
+    fn test_obfuscate_json__when_hex_prefix_or_digits_are_invalid__should_keep_existing_dispatch() {
+        let input = br#"["0x","0x12q","0X+AB","0x00ab\n","BEEF","face","1234"]"#;
+        let output = obfuscate_json_bytes(input).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!(["f9", "a8c0", "30eb", "5e1ebb", "ABLA", "enso", "7cb0"]),
+        );
+    }
+
+    #[test]
     fn test_obfuscate_json__when_values_are_hyphenated_uuids__should_preserve_uuid_fields() {
         let input = br#"{
             "ids": [
@@ -1032,6 +1068,9 @@ mod tests {
             if is_uuid(example.input) {
                 detected.insert("uuid");
             }
+            if is_prefixed_hex(example.input) {
+                detected.insert("prefixed_hex");
+            }
             let expected: BTreeSet<&str> = example.detectors.iter().copied().collect();
             assert_eq!(detected, expected, "mismatch for input: {}", example.input);
         }
@@ -1072,6 +1111,7 @@ mod tests {
                     "base32_lowercase" => hash_to_base32_lowercase(&hash, input_len),
                     "base32_uppercase" => hash_to_base32_uppercase(&hash, input_len),
                     "uuid" => hash_to_uuid(&hash, example.input),
+                    "prefixed_hex" => hash_to_prefixed_hex(&hash, example.input),
                     _ => continue,
                 };
                 let valid = match name {
@@ -1083,6 +1123,7 @@ mod tests {
                     "base32_lowercase" => is_base32_lowercase(&obfuscated),
                     "base32_uppercase" => is_base32_uppercase(&obfuscated),
                     "uuid" => is_uuid(&obfuscated),
+                    "prefixed_hex" => is_prefixed_hex(&obfuscated),
                     _ => false,
                 };
                 assert!(valid, "{} obfuscation failed for {}", name, example.input);
