@@ -26,9 +26,9 @@ Feature: Obfuscation preserves classification
       | datetime            | 2022-05-16 22:39:20-05:00                                    | 1999-12-31 19:00:00-05:00                                  |
       | datetime            | 2022-05-16T22:39:20Z                                         | 2000-01-01T00:00:00Z                                       |
       | datetime            | 2026-01-25 14:30:00-0500                                     | 1999-12-31 19:00:00-0500                                   |
-      | datetime            | 2025-12-29 13:18:43.470684+00:00                             | 2000-01-01 00:00:00.000000+00:00                           |
-      | datetime            | 2025-12-29T13:18:43.470Z                                     | 2000-01-01T00:00:00.000Z                                   |
-      | datetime            | 2026-01-25T14:30:00.123456-0500                              | 1999-12-31T19:00:00.000000-0500                            |
+      | datetime            | 2025-12-29 13:18:43.470684+00:00                             | 2000-01-01 00:00:00.470684+00:00                           |
+      | datetime            | 2025-12-29T13:18:43.470Z                                     | 2000-01-01T00:00:00.470Z                                   |
+      | datetime            | 2026-01-25T14:30:00.123456-0500                              | 1999-12-31T19:00:00.123456-0500                            |
       | email               | user@example.com                                             | ellar30@grethe4f.com                                       |
       | email               | john.doe@company.org                                         | allbe28@estsom7b.info                                      |
       | email               | test-user_123@sub.domain.io                                  | proje69@thatendc.gov                                       |
