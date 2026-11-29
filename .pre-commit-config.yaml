@@ -1,0 +1,16 @@
+minimum_pre_commit_version: '4.5.1'
+repos:
+  - repo: local
+    hooks:
+      - id: rustfmt
+        name: Check Rust formatting
+        entry: cargo fmt --all --check
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: clippy
+        name: Check Rust lints
+        entry: cargo clippy --locked --all-targets --all-features -- -D warnings
+        language: system
+        pass_filenames: false
+        always_run: true
