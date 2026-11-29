@@ -1,4 +1,4 @@
-use chrono::{DateTime, FixedOffset, TimeZone, Utc};
+use chrono::{DateTime, FixedOffset, TimeDelta, TimeZone, Utc};
 use data_encoding::BASE32_NOPAD;
 use lazy_static::lazy_static;
 use rand::Rng;
@@ -313,45 +313,23 @@ pub(crate) fn to_datetime(input: &str) -> Option<(DateTime<FixedOffset>, &'stati
     None
 }
 
-/// Obfuscate a datetime by shifting it relative to runtime baselines.
-/// The resulting value preserves the exact format of the input.
+/// Shift a datetime by whole seconds, or return None if it cannot be represented.
 pub(crate) fn obfuscate_datetime(
     parsed_datetime: DateTime<FixedOffset>,
     output_format: &str,
-) -> String {
-    // Extract the original timezone offset for later preservation
-    let original_offset = *parsed_datetime.offset();
-
-    // Convert to UTC for baseline calculation
-    let datetime_utc = parsed_datetime.with_timezone(&Utc);
-
-    // Get or set the ORIGINAL_DATE_BASELINE (use write lock since we might need to write)
-    let mut original_baseline = ORIGINAL_DATE_BASELINE
+) -> Option<String> {
+    let original_timestamp = ORIGINAL_DATE_BASELINE
         .write()
-        .expect("failed to write ORIGINAL_DATE_BASELINE");
-    let original_datetime = match *original_baseline {
-        Some(ref original_datetime) => *original_datetime,
-        None => {
-            *original_baseline = Some(datetime_utc);
-            datetime_utc
-        }
-    };
-    drop(original_baseline); // Release write lock early
-
-    // Calculate the delta from original baseline
-    let delta = original_datetime - datetime_utc;
-
-    // Apply delta to NEW_DATE_BASELINE (read-only access)
-    let new_datetime_baseline = *NEW_DATE_BASELINE
+        .expect("failed to write ORIGINAL_DATE_BASELINE")
+        .get_or_insert_with(|| parsed_datetime.with_timezone(&Utc))
+        .timestamp();
+    let replacement_timestamp = NEW_DATE_BASELINE
         .read()
-        .expect("failed to read NEW_DATE_BASELINE");
-    let new_datetime_utc = new_datetime_baseline + delta;
-
-    // Convert back to the original timezone offset
-    let new_datetime_with_offset = new_datetime_utc.with_timezone(&original_offset);
-
-    // Format using the output format string
-    new_datetime_with_offset.format(output_format).to_string()
+        .expect("failed to read NEW_DATE_BASELINE")
+        .timestamp();
+    let shift = TimeDelta::seconds(replacement_timestamp - original_timestamp);
+    let shifted_datetime = parsed_datetime.checked_add_signed(shift)?;
+    Some(shifted_datetime.format(output_format).to_string())
 }
 
 lazy_static! {
@@ -383,8 +361,10 @@ fn hash_strings(value: &mut Value) {
                         *string_value = hashed;
                     }
                 }
-            } else if let Some((datetime, format)) = to_datetime(string_value) {
-                *string_value = obfuscate_datetime(datetime, format);
+            } else if let Some(obfuscated_datetime) = to_datetime(string_value)
+                .and_then(|(datetime, format)| obfuscate_datetime(datetime, format))
+            {
+                *string_value = obfuscated_datetime;
             } else if is_base32_uppercase(string_value) {
                 *string_value = hash_to_base32_uppercase(&hash, input_len);
             } else if is_base32_lowercase(string_value) {
@@ -1103,7 +1083,7 @@ mod tests {
                     "snake_case_word" => hash_to_snake_case(example.input, &hash),
                     "datetime" => {
                         if let Some((datetime, format)) = to_datetime(example.input) {
-                            obfuscate_datetime(datetime, format)
+                            obfuscate_datetime(datetime, format).expect("shift sample datetime")
                         } else {
                             panic!("Failed to parse datetime: {}", example.input);
                         }
@@ -1187,18 +1167,69 @@ mod tests {
     }
 
     #[test]
-    fn test_obfuscate_datetime_when_z_format_should_preserve_delta() {
+    fn test_obfuscate_json__when_timestamps_straddle_baseline__should_preserve_chronology() {
         let _guard = DATE_TEST_GUARD.lock().unwrap();
         reset_date_baselines();
 
-        let (first_datetime, first_format) = to_datetime("2022-05-16T22:39:20Z").unwrap();
-        let (second_datetime, second_format) = to_datetime("2022-05-15T22:39:20Z").unwrap();
+        let input = br#"[
+            "2025-01-01T00:00:00Z",
+            "2025-01-01 19:00:00-05:00",
+            "2024-12-31T00:00:00.000Z"
+        ]"#;
+        let output = obfuscate_json_bytes(input).unwrap();
 
-        let obfuscated_first = obfuscate_datetime(first_datetime, first_format);
-        let obfuscated_second = obfuscate_datetime(second_datetime, second_format);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!([
+                "2000-01-01T00:00:00Z",
+                "2000-01-01 19:00:00-05:00",
+                "1999-12-31T00:00:00.000Z"
+            ]),
+        );
+    }
 
-        assert_eq!(obfuscated_first, "2000-01-01T00:00:00Z");
-        assert_eq!(obfuscated_second, "2000-01-02T00:00:00Z");
+    #[test]
+    fn test_obfuscate_json__when_timestamps_mix_precision__should_preserve_chronology() {
+        let _guard = DATE_TEST_GUARD.lock().unwrap();
+        reset_date_baselines();
+
+        let input = br#"[
+            "2025-01-01T00:00:00.900Z",
+            "2025-01-01T00:00:00.950Z",
+            "2025-01-01T00:00:01Z"
+        ]"#;
+        let output = obfuscate_json_bytes(input).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!([
+                "2000-01-01T00:00:00.900Z",
+                "2000-01-01T00:00:00.950Z",
+                "2000-01-01T00:00:01Z"
+            ]),
+        );
+    }
+
+    #[test]
+    fn test_obfuscate_json__when_timestamp_shift_overflows__should_hash_outlier() {
+        let _guard = DATE_TEST_GUARD.lock().unwrap();
+        reset_date_baselines();
+
+        let input = br#"[
+            "-262000-01-01 00:00:00+00:00",
+            "2025-01-01 00:00:00+00:00",
+            "-262000-01-02 00:00:00+00:00"
+        ]"#;
+        let output = obfuscate_json_bytes(input).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!([
+                "2000-01-01 00:00:00+00:00",
+                "556bbf31a9acf97aa9bd8ab1",
+                "2000-01-02 00:00:00+00:00"
+            ]),
+        );
     }
 
     #[test]
@@ -1208,12 +1239,12 @@ mod tests {
 
         let (datetime1, format1) = to_datetime("2025-10-02 17:41:16+00:00").unwrap();
         let obfuscated1 = obfuscate_datetime(datetime1, format1);
-        assert!(obfuscated1.ends_with("+00:00"));
+        assert_eq!(obfuscated1.as_deref(), Some("2000-01-01 00:00:00+00:00"));
 
         reset_date_baselines();
         let (datetime2, format2) = to_datetime("2025-10-02 17:41:16-05:00").unwrap();
         let obfuscated2 = obfuscate_datetime(datetime2, format2);
-        assert!(obfuscated2.ends_with("-05:00"));
+        assert_eq!(obfuscated2.as_deref(), Some("1999-12-31 19:00:00-05:00"));
     }
 
     #[test]
@@ -1224,7 +1255,10 @@ mod tests {
         let (datetime, format) = to_datetime("2025-12-29 13:18:43.470684+00:00").unwrap();
         let obfuscated = obfuscate_datetime(datetime, format);
 
-        assert_eq!(obfuscated, "2000-01-01 00:00:00.000000+00:00");
+        assert_eq!(
+            obfuscated.as_deref(),
+            Some("2000-01-01 00:00:00.470684+00:00")
+        );
     }
 
     #[test]
@@ -1235,6 +1269,6 @@ mod tests {
         let (datetime, format) = to_datetime("2025-12-29T13:18:43.470Z").unwrap();
         let obfuscated = obfuscate_datetime(datetime, format);
 
-        assert_eq!(obfuscated, "2000-01-01T00:00:00.000Z");
+        assert_eq!(obfuscated.as_deref(), Some("2000-01-01T00:00:00.470Z"));
     }
 }

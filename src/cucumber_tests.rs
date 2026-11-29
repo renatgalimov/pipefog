@@ -41,7 +41,7 @@ async fn i_obfuscate_it(world: &mut TestWorld, detector: String) {
                 .expect("failed to lock DATE_TEST_GUARD");
             crate::set_date_baselines(chrono::Utc.with_ymd_and_hms(2000, 1, 1, 0, 0, 0).unwrap());
             if let Some((datetime, format)) = crate::to_datetime(&world.input) {
-                crate::obfuscate_datetime(datetime, format)
+                crate::obfuscate_datetime(datetime, format).expect("shift datetime fixture")
             } else {
                 world.input.clone()
             }
