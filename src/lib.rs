@@ -11,7 +11,9 @@ use sha3::{
 use std::collections::HashMap;
 
 mod classifiers;
-use classifiers::{is_prefixed_hex, is_uuid, parse_http_url, parse_ip_address};
+use classifiers::{
+    is_fqdn, is_prefixed_hex, is_uuid, parse_http_url, parse_ip_address, MAX_DNS_NAME_LENGTH,
+};
 use iri_string::types::UriStr;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -349,6 +351,8 @@ fn hash_strings(value: &mut Value) {
             let hash = shake256_hash(string_value.as_bytes(), input_len.max(32));
             if is_email(string_value) {
                 *string_value = hash_to_email(&hash);
+            } else if is_fqdn(string_value) {
+                *string_value = hash_to_fqdn(&hash, string_value);
             } else if is_alpha_word(string_value) {
                 *string_value = hash_to_syllables(&hash, input_len);
             } else if is_snake_case_word(string_value) {
@@ -484,6 +488,38 @@ fn hash_to_ip_address(hash: &[u8], address: IpAddr) -> String {
             Ipv6Addr::from(address_octets).to_string()
         }
     }
+}
+
+fn hash_to_fqdn(hash: &[u8], input: &str) -> String {
+    const MASKED_SUFFIX: &str = ".invalid";
+    let (domain, root_dot) = input
+        .strip_suffix('.')
+        .map_or((input, ""), |domain| (domain, "."));
+    let (hostname, _) = domain.rsplit_once('.').expect("FQDN has a suffix");
+    if hostname.len() + MASKED_SUFFIX.len() > MAX_DNS_NAME_LENGTH {
+        return format!(
+            "{}{MASKED_SUFFIX}{root_dot}",
+            hash_to_syllables(&hash[..16], 16)
+        );
+    }
+
+    let mut replacement =
+        String::with_capacity(hostname.len() + MASKED_SUFFIX.len() + root_dot.len());
+    let mut label_offset = 0;
+    for label in hostname.split('.') {
+        if label_offset != 0 {
+            replacement.push('.');
+        }
+        let label_end = label_offset + label.len();
+        replacement.push_str(&hash_to_syllables(
+            &hash[label_offset..label_end],
+            label.len(),
+        ));
+        label_offset = label_end + 1;
+    }
+    replacement.push_str(MASKED_SUFFIX);
+    replacement.push_str(root_dot);
+    replacement
 }
 
 fn hash_to_prefixed_hex(hash: &[u8], input: &str) -> String {
@@ -973,6 +1009,56 @@ mod tests {
     }
 
     #[test]
+    fn test_obfuscate_json__when_values_are_dotted_hostnames__should_mask_labels_under_invalid() {
+        let input = br#"["edge-01.EXAMPLE.net.","example.com","app.example.co.uk","example.com","xn--bcher-kva.example"]"#;
+        let output = obfuscate_json_bytes(input).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!([
+                "evacefw.ovursma.invalid.",
+                "faowner.invalid",
+                "asw.olcomfo.ma.invalid",
+                "faowner.invalid",
+                "altheardumpei.invalid"
+            ]),
+        );
+    }
+
+    #[test]
+    fn test_obfuscate_json__when_hostname_exceeds_limit_after_masking__should_use_compact_hostname()
+    {
+        let input = concat!(
+            "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.",
+            "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.",
+            "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.io.\"",
+        );
+        let output = obfuscate_json_bytes(input.as_bytes()).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!("ifivictwouutevdo.invalid."),
+        );
+    }
+
+    #[test]
+    fn test_obfuscate_json__when_values_are_not_dotted_hostnames__should_keep_fallback() {
+        let input = br#"["bad..example.com","-bad.example.com","a.123","server.local\n"]"#;
+        let output = obfuscate_json_bytes(input).unwrap();
+
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output).unwrap(),
+            json!([
+                "b5c7de828ec6f302",
+                "2f99abd77be5848d",
+                "2a38",
+                "38a0bba60f98"
+            ]),
+        );
+    }
+
+    #[test]
     fn test_obfuscate_json__when_values_are_prefixed_hex__should_preserve_prefix_width_and_case() {
         let input = br#"["0x00ab","0X00AB","0xABC","0xDeAd","0x0","0X0","0x00ab"]"#;
         let output = obfuscate_json_bytes(input).unwrap();
@@ -1268,6 +1354,9 @@ mod tests {
             if classifiers::is_ip_address(example.input) {
                 detected.insert("ip_address");
             }
+            if is_fqdn(example.input) {
+                detected.insert("fqdn");
+            }
             let expected: BTreeSet<&str> = example.detectors.iter().copied().collect();
             assert_eq!(detected, expected, "mismatch for input: {}", example.input);
         }
@@ -1311,6 +1400,7 @@ mod tests {
                     "prefixed_hex" => hash_to_prefixed_hex(&hash, example.input),
                     "http_url" => obfuscate_http_url(parse_http_url(example.input).unwrap()),
                     "ip_address" => hash_to_ip_address(&hash, example.input.parse().unwrap()),
+                    "fqdn" => hash_to_fqdn(&hash, example.input),
                     _ => continue,
                 };
                 let valid = match name {
@@ -1325,6 +1415,7 @@ mod tests {
                     "prefixed_hex" => is_prefixed_hex(&obfuscated),
                     "http_url" => classifiers::is_http_url(&obfuscated),
                     "ip_address" => classifiers::is_ip_address(&obfuscated),
+                    "fqdn" => is_fqdn(&obfuscated),
                     _ => false,
                 };
                 assert!(valid, "{} obfuscation failed for {}", name, example.input);

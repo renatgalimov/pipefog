@@ -96,4 +96,16 @@ pub const WELL_KNOWN_INPUTS: &[Example] = &[
         input: "256.0.2.1",
         detectors: &[],
     },
+    Example {
+        input: "example.com",
+        detectors: &["fqdn"],
+    },
+    Example {
+        input: "my-host.example.net.",
+        detectors: &["fqdn"],
+    },
+    Example {
+        input: "bad..example.com",
+        detectors: &[],
+    },
 ];
