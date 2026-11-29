@@ -64,6 +64,13 @@ names and values, bare query fields, and the fragment. Replacements derive from
 a hash of the complete URL; within one URL, repeated component text gets the
 same replacement. Unrecognized URLs use the existing fallback.
 
+Standalone IPv4 and IPv6 strings keep their address family. Replacements use
+only documentation ranges: `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`,
+and `2001:db8::/32`. Different inputs can produce the same IPv4 replacement;
+do not use masked addresses as unique identifiers or real destinations. URL
+hosts, addresses with ports or zone IDs, and subnet notation are not matched
+as standalone addresses.
+
 ## Development
 
 With Rust's `rustfmt` and `clippy` components installed, enable the Git hook

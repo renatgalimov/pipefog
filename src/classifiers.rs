@@ -1,6 +1,16 @@
 use iri_string::types::UriStr;
 use lazy_static::lazy_static;
 use regex::Regex;
+use std::net::IpAddr;
+
+pub(crate) fn parse_ip_address(input: &str) -> Option<IpAddr> {
+    input.parse().ok()
+}
+
+#[cfg(test)]
+pub(crate) fn is_ip_address(input: &str) -> bool {
+    parse_ip_address(input).is_some()
+}
 
 lazy_static! {
     static ref UUID_RE: Regex =
