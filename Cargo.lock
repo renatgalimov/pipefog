@@ -617,6 +617,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "iri-string"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c7e416dac88ecbabfd77afe2078006bd868aef4b90ef85aedbcb52fa1c7ba13"
+
+[[package]]
 name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -800,6 +806,7 @@ dependencies = [
  "cucumber",
  "data-encoding",
  "hex",
+ "iri-string",
  "lazy_static",
  "rand",
  "regex",

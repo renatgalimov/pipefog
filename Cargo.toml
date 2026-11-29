@@ -17,6 +17,7 @@ hex = "0.4"
 chrono = "0.4"
 rand = "0.9"
 data-encoding = "2"
+iri-string = { version = "0.7", default-features = false }
 
 [dev-dependencies]
 cucumber = "0.22"

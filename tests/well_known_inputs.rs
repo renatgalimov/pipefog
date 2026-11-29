@@ -76,4 +76,12 @@ pub const WELL_KNOWN_INPUTS: &[Example] = &[
         input: "0x12q",
         detectors: &[],
     },
+    Example {
+        input: "https://example.com/a?token=private",
+        detectors: &["http_url"],
+    },
+    Example {
+        input: "https:///path",
+        detectors: &[],
+    },
 ];
